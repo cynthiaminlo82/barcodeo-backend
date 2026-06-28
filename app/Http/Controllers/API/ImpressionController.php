@@ -4,6 +4,9 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\Impression;
+use App\Models\CodeBarre;
+use App\Models\Produit;
+use App\Models\Utilisateur;
 use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,24 +17,44 @@ class ImpressionController extends Controller
 
     public function index(): JsonResponse
     {
-        $impressions = Impression::with([
-            'codeBarre:id,format,valeur,produit_id',
-            'utilisateur:id,nom,login',
-        ])->latest()->get();
-        return $this->success($impressions, 'Liste des impressions.');
+        $impressions = Impression::select(
+            'id','nombre','taille','couleur',
+            'date_impression','code_barre_id','utilisateur_id','created_at'
+        )->latest()->get();
+
+        $data = $impressions->map(function ($i) {
+            $code = CodeBarre::select('id','format','valeur','produit_id')->find($i->code_barre_id);
+            $produit = $code ? Produit::select('id','nom','reference')->find($code->produit_id) : null;
+            $user = $i->utilisateur_id
+                ? Utilisateur::select('id','nom','login')->find($i->utilisateur_id)
+                : null;
+            return [
+                'id'              => $i->id,
+                'nombre'          => $i->nombre,
+                'taille'          => $i->taille,
+                'couleur'         => $i->couleur,
+                'date_impression' => $i->date_impression,
+                'code_barre'      => $code,
+                'produit'         => $produit,
+                'utilisateur'     => $user,
+                'created_at'      => $i->created_at,
+            ];
+        });
+
+        return $this->success($data, 'Liste des impressions.');
     }
 
     public function store(Request $request): JsonResponse
     {
         $request->validate([
-            'nombre'          => 'required|integer|min:1',
-            'taille'          => 'nullable|string|max:50',
-            'couleur'         => 'nullable|string|max:50',
-            'code_barre_id'   => 'required|exists:code_barre,id',
-            'utilisateur_id'  => 'nullable|exists:utilisateur,id',
+            'nombre'         => 'required|integer|min:1',
+            'taille'         => 'nullable|string|max:50',
+            'couleur'        => 'nullable|string|max:50',
+            'code_barre_id'  => 'required|exists:code_barre,id',
+            'utilisateur_id' => 'nullable|exists:utilisateur,id',
         ]);
 
-        $impression = Impression::create([
+        $i = Impression::create([
             'nombre'          => $request->nombre,
             'taille'          => $request->taille,
             'couleur'         => $request->couleur,
@@ -40,21 +63,14 @@ class ImpressionController extends Controller
             'utilisateur_id'  => $request->utilisateur_id,
         ]);
 
-        $impression->load([
-            'codeBarre:id,format,valeur',
-            'utilisateur:id,nom,login',
-        ]);
-
-        return $this->created($impression, 'Impression enregistrée avec succès.');
+        return $this->created($i, 'Impression enregistrée.');
     }
 
     public function show(string $id): JsonResponse
     {
-        $i = Impression::with([
-            'codeBarre:id,format,valeur,produit_id',
-            'utilisateur:id,nom,login',
-        ])->findOrFail($id);
-        return $this->success($i);
+        $i    = Impression::findOrFail($id);
+        $code = CodeBarre::select('id','format','valeur')->find($i->code_barre_id);
+        return $this->success(['impression'=>$i,'code_barre'=>$code]);
     }
 
     public function update(Request $request, string $id): JsonResponse

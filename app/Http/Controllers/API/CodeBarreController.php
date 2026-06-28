@@ -8,10 +8,7 @@ use App\Models\Produit;
 use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Picqer\Barcode\BarcodeGeneratorPNG;
-use Endroid\QrCode\QrCode;
-use Endroid\QrCode\Writer\PngWriter;
 
 class CodeBarreController extends Controller
 {
@@ -20,19 +17,38 @@ class CodeBarreController extends Controller
     // GET /api/codes-barres
     public function index(): JsonResponse
     {
-        $codes = CodeBarre::with('produit:id,nom,reference')->get();
+        $codes = CodeBarre::select(
+            'id','format','valeur','contenu_qr',
+            'date_generation','chemin_image','produit_id','created_at'
+        )->get();
 
-        // Ajoute l'URL publique de chaque image
-        $codes->each(function ($c) {
-            $c->url_image = $c->chemin_image
-                ? Storage::url($c->chemin_image)
-                : null;
+        $data = $codes->map(function ($c) {
+            $produit = Produit::select('id','nom','reference','prix','quantite','seuil_alerte')
+                              ->find($c->produit_id);
+
+            $urlImage = null;
+            if ($c->chemin_image) {
+                $urlImage = url('storage/' . $c->chemin_image);
+            }
+
+            return [
+                'id'              => $c->id,
+                'format'          => $c->format,
+                'valeur'          => $c->valeur,
+                'contenu_qr'      => $c->contenu_qr,
+                'date_generation' => $c->date_generation,
+                'chemin_image'    => $c->chemin_image,
+                'url_image'       => $urlImage,
+                'produit_id'      => $c->produit_id,
+                'produit'         => $produit,
+                'created_at'      => $c->created_at,
+            ];
         });
 
-        return $this->success($codes, 'Liste des codes-barres.');
+        return $this->success($data, 'Liste des codes-barres.');
     }
 
-    // POST /api/codes-barres — génère un code-barres
+    // POST /api/codes-barres
     public function store(Request $request): JsonResponse
     {
         $request->validate([
@@ -41,13 +57,11 @@ class CodeBarreController extends Controller
             'contenu_qr' => 'nullable|string',
         ]);
 
-        $produit = Produit::findOrFail($request->produit_id);
-        $valeur  = $produit->reference;
-
-        // Génère l'image et récupère le chemin
+        $produit     = Produit::findOrFail($request->produit_id);
+        $valeur      = $produit->reference;
         $cheminImage = $this->genererImage($valeur, $request->format, $request->contenu_qr);
 
-        $codeBarre = CodeBarre::create([
+        $code = CodeBarre::create([
             'produit_id'      => $produit->id,
             'format'          => $request->format,
             'valeur'          => $valeur,
@@ -56,28 +70,44 @@ class CodeBarreController extends Controller
             'chemin_image'    => $cheminImage,
         ]);
 
-        $codeBarre->load('produit:id,nom,reference');
-        $codeBarre->url_image = $cheminImage ? Storage::url($cheminImage) : null;
+        $urlImage = $cheminImage ? url('storage/' . $cheminImage) : null;
 
-        return $this->created($codeBarre, 'Code-barres généré avec succès.');
+        return $this->created([
+            'id'        => $code->id,
+            'format'    => $code->format,
+            'valeur'    => $code->valeur,
+            'url_image' => $urlImage,
+            'produit'   => [
+                'id'        => $produit->id,
+                'nom'       => $produit->nom,
+                'reference' => $produit->reference,
+                'prix'      => $produit->prix,
+            ],
+        ], 'Code-barres généré avec succès.');
     }
 
     // GET /api/codes-barres/{id}
     public function show(string $id): JsonResponse
     {
-        $c    = CodeBarre::with('produit:id,nom,reference')->findOrFail($id);
-        $data = $c->toArray();
-        $data['url_image'] = $c->chemin_image ? Storage::url($c->chemin_image) : null;
-        return $this->success($data);
+        $c       = CodeBarre::findOrFail($id);
+        $produit = Produit::select('id','nom','reference','prix','quantite')
+                          ->find($c->produit_id);
+
+        $urlImage = $c->chemin_image ? url('storage/' . $c->chemin_image) : null;
+
+        return $this->success([
+            'id'        => $c->id,
+            'format'    => $c->format,
+            'valeur'    => $c->valeur,
+            'url_image' => $urlImage,
+            'produit'   => $produit,
+        ]);
     }
 
-    // PUT — un code-barres ne se modifie pas
+    // PUT — non modifiable
     public function update(Request $request, string $id): JsonResponse
     {
-        return $this->error(
-            'Un code-barres ne peut pas être modifié. Supprimez-le et régénérez-en un.',
-            405
-        );
+        return $this->error('Un code-barres ne peut pas être modifié.', 405);
     }
 
     // DELETE /api/codes-barres/{id}
@@ -85,56 +115,67 @@ class CodeBarreController extends Controller
     {
         $c = CodeBarre::findOrFail($id);
 
-        // Supprime le fichier image du disque
-        if ($c->chemin_image && Storage::exists('public/' . $c->chemin_image)) {
-            Storage::delete('public/' . $c->chemin_image);
+        if ($c->chemin_image) {
+            $cheminComplet = storage_path('app/public/' . $c->chemin_image);
+            if (file_exists($cheminComplet)) {
+                unlink($cheminComplet);
+            }
         }
 
         $c->delete();
-        return $this->success(null, 'Code-barres supprimé avec succès.');
+        return $this->success(null, 'Code-barres supprimé.');
     }
 
     // GET /api/codes-barres/produit/{produitId}
     public function parProduit(string $produitId): JsonResponse
     {
-        $produit = Produit::findOrFail($produitId);
-        $codes   = CodeBarre::where('produit_id', $produitId)->get();
+        $produit = Produit::select('id','nom','reference')->findOrFail($produitId);
+        $codes   = CodeBarre::select('id','format','valeur','chemin_image','created_at')
+                            ->where('produit_id', $produitId)
+                            ->get();
 
-        $codes->each(fn($c) => $c->url_image = $c->chemin_image
-            ? Storage::url($c->chemin_image)
-            : null
-        );
+        $codes = $codes->map(function ($c) {
+            return [
+                'id'        => $c->id,
+                'format'    => $c->format,
+                'valeur'    => $c->valeur,
+                'url_image' => $c->chemin_image ? url('storage/' . $c->chemin_image) : null,
+                'created_at'=> $c->created_at,
+            ];
+        });
 
         return $this->success([
-            'produit' => $produit->only(['id','nom','reference']),
+            'produit' => $produit,
             'codes'   => $codes,
-        ], 'Codes-barres du produit.');
+        ]);
     }
 
-    // ── Méthode privée : génère l'image PNG ─────────────────────────
+    // ── Génération de l'image ────────────────────────────────────
     private function genererImage(string $valeur, string $format, ?string $contenuQr): ?string
     {
         try {
-            $nomFichier = time() . '_' . preg_replace('/[^A-Za-z0-9\-]/', '_', $valeur) . '_' . $format . '.png';
-            $chemin     = 'public/codes-barres/' . $nomFichier;
+            $dossier = storage_path('app/public/codes-barres');
+            if (!file_exists($dossier)) {
+                mkdir($dossier, 0755, true);
+            }
 
-            // S'assure que le dossier existe
-            Storage::makeDirectory('public/codes-barres');
+            $nom    = time() . '_' . preg_replace('/[^A-Za-z0-9]/', '_', $valeur) . '_' . $format . '.png';
+            $chemin = $dossier . DIRECTORY_SEPARATOR . $nom;
 
             if ($format === 'QRCODE') {
-                // ── QR Code — endroid/qr-code v5 ──────────────────
                 $contenu = $contenuQr ?? $valeur;
-                $qrCode  = new QrCode($contenu);
-                $qrCode->setSize(300);
-                $qrCode->setMargin(10);
+                $qrCode  = new \Endroid\QrCode\QrCode($contenu);
 
-                $writer = new PngWriter();
+                if (method_exists($qrCode, 'setSize')) {
+                    $qrCode->setSize(300);
+                    $qrCode->setMargin(10);
+                }
+
+                $writer = new \Endroid\QrCode\Writer\PngWriter();
                 $result = $writer->write($qrCode);
-
-                Storage::put($chemin, $result->getString());
+                file_put_contents($chemin, $result->getString());
 
             } else {
-                // ── Codes-barres classiques — Picqer ──────────────
                 $generator = new BarcodeGeneratorPNG();
 
                 $type = match($format) {
@@ -145,16 +186,25 @@ class CodeBarreController extends Controller
                     default   => BarcodeGeneratorPNG::TYPE_CODE_128,
                 };
 
-                $imageData = $generator->getBarcode($valeur, $type, 3, 80);
-                Storage::put($chemin, $imageData);
+                // EAN13 et UPC nécessitent exactement 12 chiffres
+                $valeurCode = $valeur;
+                if (in_array($format, ['EAN13', 'UPC'])) {
+                    $chiffres   = preg_replace('/[^0-9]/', '', $valeur);
+                    $valeurCode = str_pad(substr($chiffres, 0, 12), 12, '0', STR_PAD_LEFT);
+                }
+
+                $imageData = $generator->getBarcode($valeurCode, $type, 3, 80);
+                file_put_contents($chemin, $imageData);
             }
 
-            // Retourne le chemin relatif sans "public/"
-            return str_replace('public/', '', $chemin);
+            if (!file_exists($chemin) || filesize($chemin) === 0) {
+                throw new \Exception('Image vide ou non créée.');
+            }
+
+            return 'codes-barres/' . $nom;
 
         } catch (\Throwable $e) {
-            // Log l'erreur sans planter la requête
-            \Log::error('Erreur génération code-barres: ' . $e->getMessage());
+            \Log::error('Erreur génération [' . $format . ']: ' . $e->getMessage());
             return null;
         }
     }

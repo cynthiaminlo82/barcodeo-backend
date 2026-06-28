@@ -5,6 +5,7 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Models\MouvementStock;
 use App\Models\Produit;
+use App\Models\Utilisateur;
 use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,12 +16,29 @@ class MouvementStockController extends Controller
 
     public function index(): JsonResponse
     {
-        $mouvements = MouvementStock::with([
-            'produit:id,nom,reference,quantite',
-            'utilisateur:id,nom,login',
-        ])->latest()->get();
+        $mouvements = MouvementStock::select(
+            'id','type','quantite','motif',
+            'date_mouvement','produit_id','utilisateur_id','created_at'
+        )->latest()->get();
 
-        return $this->success($mouvements, 'Liste des mouvements de stock.');
+        $data = $mouvements->map(function ($m) {
+            $produit = Produit::select('id','nom','reference','quantite')->find($m->produit_id);
+            $user    = $m->utilisateur_id
+                ? Utilisateur::select('id','nom','login')->find($m->utilisateur_id)
+                : null;
+            return [
+                'id'             => $m->id,
+                'type'           => $m->type,
+                'quantite'       => $m->quantite,
+                'motif'          => $m->motif,
+                'date_mouvement' => $m->date_mouvement,
+                'produit'        => $produit,
+                'utilisateur'    => $user,
+                'created_at'     => $m->created_at,
+            ];
+        });
+
+        return $this->success($data, 'Liste des mouvements.');
     }
 
     public function store(Request $request): JsonResponse
@@ -35,16 +53,11 @@ class MouvementStockController extends Controller
 
         $produit = Produit::findOrFail($request->produit_id);
 
-        // Vérification : stock suffisant pour une sortie
         if ($request->type === 'SORTIE' && $produit->quantite < $request->quantite) {
-            return $this->error(
-                'Stock insuffisant. Stock disponible : ' . $produit->quantite . ' unité(s).',
-                422
-            );
+            return $this->error('Stock insuffisant. Disponible : '.$produit->quantite, 422);
         }
 
-        // Enregistre le mouvement
-        $mouvement = MouvementStock::create([
+        $m = MouvementStock::create([
             'type'           => $request->type,
             'quantite'       => $request->quantite,
             'motif'          => $request->motif,
@@ -53,39 +66,37 @@ class MouvementStockController extends Controller
             'utilisateur_id' => $request->utilisateur_id,
         ]);
 
-        // Met à jour le stock du produit selon le type
         match($request->type) {
             'ENTREE'     => $produit->increment('quantite', $request->quantite),
             'SORTIE'     => $produit->decrement('quantite', $request->quantite),
             'INVENTAIRE' => $produit->update(['quantite' => $request->quantite]),
         };
 
-        // Recharge le produit pour vérifier le stock après mouvement
         $produit->refresh();
-        $alerteStock = $produit->estEnRupture();
-
-        $mouvement->load([
-            'produit:id,nom,reference,quantite',
-            'utilisateur:id,nom,login',
-        ]);
 
         return $this->created([
-            'mouvement'    => $mouvement,
-            'alerte_stock' => $alerteStock,
-            'message'      => $alerteStock
-                ? '⚠️ Attention : stock sous le seuil d\'alerte !'
-                : 'Mouvement enregistré avec succès.',
+            'mouvement'    => $m,
             'stock_actuel' => $produit->quantite,
+            'alerte_stock' => $produit->estEnRupture(),
         ], 'Mouvement enregistré.');
     }
 
     public function show(string $id): JsonResponse
     {
-        $m = MouvementStock::with([
-            'produit:id,nom,reference,quantite',
-            'utilisateur:id,nom,login',
-        ])->findOrFail($id);
-        return $this->success($m);
+        $m       = MouvementStock::findOrFail($id);
+        $produit = Produit::select('id','nom','reference','quantite')->find($m->produit_id);
+        $user    = $m->utilisateur_id
+            ? Utilisateur::select('id','nom','login')->find($m->utilisateur_id)
+            : null;
+
+        return $this->success([
+            'id'          => $m->id,
+            'type'        => $m->type,
+            'quantite'    => $m->quantite,
+            'motif'       => $m->motif,
+            'produit'     => $produit,
+            'utilisateur' => $user,
+        ]);
     }
 
     public function update(Request $request, string $id): JsonResponse

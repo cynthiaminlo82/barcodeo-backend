@@ -16,11 +16,27 @@ class UtilisateurController extends Controller
 
     public function index(): JsonResponse
     {
-        // On sélectionne les colonnes utiles + le rôle (id, nom seulement)
-        $utilisateurs = Utilisateur::select('id','nom','prenom','login','actif','role_id','created_at')
-                                   ->with('role:id,nom')
-                                   ->get();
-        return $this->success($utilisateurs, 'Liste des utilisateurs.');
+        // Charge les utilisateurs SANS aucune relation
+        $utilisateurs = Utilisateur::select(
+            'id','nom','prenom','login','actif','role_id','created_at'
+        )->get();
+
+        // Enrichit manuellement avec le rôle
+        $data = $utilisateurs->map(function ($u) {
+            $role = Role::select('id','nom')->find($u->role_id);
+            return [
+                'id'         => $u->id,
+                'nom'        => $u->nom,
+                'prenom'     => $u->prenom,
+                'login'      => $u->login,
+                'actif'      => $u->actif,
+                'role_id'    => $u->role_id,
+                'role'       => $role ? ['id'=>$role->id,'nom'=>$role->nom] : null,
+                'created_at' => $u->created_at,
+            ];
+        });
+
+        return $this->success($data, 'Liste des utilisateurs.');
     }
 
     public function store(Request $request): JsonResponse
@@ -34,33 +50,40 @@ class UtilisateurController extends Controller
             'actif'        => 'nullable|boolean',
         ]);
 
-        $utilisateur = Utilisateur::create([
+        $u = Utilisateur::create([
             'nom'          => $request->nom,
             'prenom'       => $request->prenom,
             'login'        => $request->login,
-            'mot_de_passe' => Hash::make($request->mot_de_passe), // hashage bcrypt
+            'mot_de_passe' => Hash::make($request->mot_de_passe),
             'role_id'      => $request->role_id,
             'actif'        => $request->actif ?? true,
         ]);
 
-        $role = Role::select('id','nom')->find($utilisateur->role_id);
+        $role = Role::select('id','nom')->find($u->role_id);
 
         return $this->created([
-            'id'     => $utilisateur->id,
-            'nom'    => $utilisateur->nom,
-            'prenom' => $utilisateur->prenom,
-            'login'  => $utilisateur->login,
-            'actif'  => $utilisateur->actif,
-            'role'   => $role?->nom,
+            'id'     => $u->id,
+            'nom'    => $u->nom,
+            'prenom' => $u->prenom,
+            'login'  => $u->login,
+            'actif'  => $u->actif,
+            'role'   => $role ? ['id'=>$role->id,'nom'=>$role->nom] : null,
         ], 'Utilisateur créé avec succès.');
     }
 
     public function show(string $id): JsonResponse
     {
-        $u = Utilisateur::select('id','nom','prenom','login','actif','role_id','created_at')
-                        ->with('role:id,nom')
-                        ->findOrFail($id);
-        return $this->success($u);
+        $u    = Utilisateur::select('id','nom','prenom','login','actif','role_id','created_at')->findOrFail($id);
+        $role = Role::select('id','nom')->find($u->role_id);
+
+        return $this->success([
+            'id'     => $u->id,
+            'nom'    => $u->nom,
+            'prenom' => $u->prenom,
+            'login'  => $u->login,
+            'actif'  => $u->actif,
+            'role'   => $role ? ['id'=>$role->id,'nom'=>$role->nom] : null,
+        ]);
     }
 
     public function update(Request $request, string $id): JsonResponse
@@ -69,14 +92,12 @@ class UtilisateurController extends Controller
         $request->validate([
             'nom'     => 'required|string|max:100',
             'prenom'  => 'nullable|string|max:100',
-            'login'   => 'required|string|max:100|unique:utilisateur,login,' . $id,
+            'login'   => 'required|string|max:100|unique:utilisateur,login,'.$id,
             'role_id' => 'required|exists:role,id',
             'actif'   => 'nullable|boolean',
         ]);
 
         $donnees = $request->only(['nom','prenom','login','role_id','actif']);
-
-        // Si nouveau mot de passe fourni → on le hache
         if ($request->filled('mot_de_passe')) {
             $request->validate(['mot_de_passe' => 'string|min:6']);
             $donnees['mot_de_passe'] = Hash::make($request->mot_de_passe);
@@ -88,16 +109,15 @@ class UtilisateurController extends Controller
         return $this->success([
             'id'     => $u->id,
             'nom'    => $u->nom,
-            'prenom' => $u->prenom,
             'login'  => $u->login,
             'actif'  => $u->actif,
-            'role'   => $role?->nom,
-        ], 'Utilisateur modifié avec succès.');
+            'role'   => $role ? ['id'=>$role->id,'nom'=>$role->nom] : null,
+        ], 'Utilisateur modifié.');
     }
 
     public function destroy(string $id): JsonResponse
     {
         Utilisateur::findOrFail($id)->delete();
-        return $this->success(null, 'Utilisateur supprimé avec succès.');
+        return $this->success(null, 'Utilisateur supprimé.');
     }
 }

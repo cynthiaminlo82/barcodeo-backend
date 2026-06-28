@@ -6,6 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Scan;
 use App\Models\CodeBarre;
 use App\Models\Produit;
+use App\Models\Categorie;
+use App\Models\Fournisseur;
+use App\Models\Utilisateur;
 use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,11 +19,26 @@ class ScanController extends Controller
 
     public function index(): JsonResponse
     {
-        $scans = Scan::with([
-            'produit:id,nom,reference,prix,quantite',
-            'utilisateur:id,nom,login',
-        ])->latest()->get();
-        return $this->success($scans, 'Liste des scans.');
+        $scans = Scan::select(
+            'id','source','date_scan','produit_id','utilisateur_id','created_at'
+        )->latest()->get();
+
+        $data = $scans->map(function ($s) {
+            $produit = Produit::select('id','nom','reference','prix','quantite')->find($s->produit_id);
+            $user    = $s->utilisateur_id
+                ? Utilisateur::select('id','nom','login')->find($s->utilisateur_id)
+                : null;
+            return [
+                'id'          => $s->id,
+                'source'      => $s->source,
+                'date_scan'   => $s->date_scan,
+                'produit'     => $produit,
+                'utilisateur' => $user,
+                'created_at'  => $s->created_at,
+            ];
+        });
+
+        return $this->success($data, 'Liste des scans.');
     }
 
     public function store(Request $request): JsonResponse
@@ -31,19 +49,20 @@ class ScanController extends Controller
             'utilisateur_id' => 'nullable|exists:utilisateur,id',
         ]);
 
-        // Cherche le code-barres par sa valeur
-        $codeBarre = CodeBarre::where('valeur', $request->valeur)->first();
+        $code = CodeBarre::where('valeur', $request->valeur)->first();
 
-        if (!$codeBarre) {
-            return $this->error('Code-barres non reconnu : ' . $request->valeur, 404);
+        if (!$code) {
+            return $this->error('Code-barres non reconnu : '.$request->valeur, 404);
         }
 
-        $produit = Produit::with([
-            'categorie:id,nom',
-            'fournisseur:id,nom',
-        ])->findOrFail($codeBarre->produit_id);
+        $produit    = Produit::findOrFail($code->produit_id);
+        $categorie  = $produit->categorie_id
+            ? Categorie::select('id','nom')->find($produit->categorie_id)
+            : null;
+        $fournisseur = $produit->fournisseur_id
+            ? Fournisseur::select('id','nom')->find($produit->fournisseur_id)
+            : null;
 
-        // Enregistre le scan
         $scan = Scan::create([
             'source'         => $request->source,
             'date_scan'      => now(),
@@ -52,15 +71,15 @@ class ScanController extends Controller
         ]);
 
         return $this->created([
-            'scan'    => $scan,
+            'scan'   => $scan,
             'produit' => [
                 'id'          => $produit->id,
                 'nom'         => $produit->nom,
                 'reference'   => $produit->reference,
                 'prix'        => $produit->prix,
                 'quantite'    => $produit->quantite,
-                'categorie'   => $produit->categorie?->nom,
-                'fournisseur' => $produit->fournisseur?->nom,
+                'categorie'   => $categorie?->nom,
+                'fournisseur' => $fournisseur?->nom,
                 'en_rupture'  => $produit->estEnRupture(),
             ],
         ], 'Produit trouvé.');
@@ -68,11 +87,9 @@ class ScanController extends Controller
 
     public function show(string $id): JsonResponse
     {
-        $s = Scan::with([
-            'produit:id,nom,reference,prix,quantite',
-            'utilisateur:id,nom,login',
-        ])->findOrFail($id);
-        return $this->success($s);
+        $s       = Scan::findOrFail($id);
+        $produit = Produit::select('id','nom','reference','prix','quantite')->find($s->produit_id);
+        return $this->success(['scan'=>$s,'produit'=>$produit]);
     }
 
     public function update(Request $request, string $id): JsonResponse
