@@ -1,20 +1,21 @@
 <?php
 
-use Illuminate\Foundation\Application;
+// ── Correction problème mémoire ────────────────────────────────────
+// Augmente la limite PHP à 1Go pour éviter les erreurs "memory exhausted"
+ini_set('memory_limit', '1024M');
+
 use Illuminate\Http\Request;
 
 define('LARAVEL_START', microtime(true));
 
-// Determine if the application is in maintenance mode...
+// Vérifie le mode maintenance
 if (file_exists($maintenance = __DIR__.'/../storage/framework/maintenance.php')) {
     require $maintenance;
 }
 
-// Register the Composer autoloader...
+// Charge l'autoloader Composer
 require __DIR__.'/../vendor/autoload.php';
 
-// Bootstrap Laravel and handle the request...
-/** @var Application $app */
-$app = require_once __DIR__.'/../bootstrap/app.php';
-
-$app->handleRequest(Request::capture());
+// Démarre Laravel
+(require_once __DIR__.'/../bootstrap/app.php')
+    ->handleRequest(Request::capture());

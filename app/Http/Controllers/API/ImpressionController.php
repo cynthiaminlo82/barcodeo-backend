@@ -4,19 +4,23 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\Impression;
-use Illuminate\Http\Request;
+use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class ImpressionController extends Controller
 {
-    // GET /api/impressions → liste toutes les impressions
+    use ApiResponse;
+
     public function index(): JsonResponse
     {
-        $impressions = Impression::with(['codeBarre', 'utilisateur'])->get();
-        return response()->json($impressions, 200);
+        $impressions = Impression::with([
+            'codeBarre:id,format,valeur,produit_id',
+            'utilisateur:id,nom,login',
+        ])->latest()->get();
+        return $this->success($impressions, 'Liste des impressions.');
     }
 
-    // POST /api/impressions → enregistre une impression
     public function store(Request $request): JsonResponse
     {
         $request->validate([
@@ -36,37 +40,38 @@ class ImpressionController extends Controller
             'utilisateur_id'  => $request->utilisateur_id,
         ]);
 
-        $impression->load(['codeBarre', 'utilisateur']);
-        return response()->json($impression, 201);
+        $impression->load([
+            'codeBarre:id,format,valeur',
+            'utilisateur:id,nom,login',
+        ]);
+
+        return $this->created($impression, 'Impression enregistrée avec succès.');
     }
 
-    // GET /api/impressions/1 → détail d'une impression
     public function show(string $id): JsonResponse
     {
-        $impression = Impression::with(['codeBarre', 'utilisateur'])->findOrFail($id);
-        return response()->json($impression, 200);
+        $i = Impression::with([
+            'codeBarre:id,format,valeur,produit_id',
+            'utilisateur:id,nom,login',
+        ])->findOrFail($id);
+        return $this->success($i);
     }
 
-    // PUT /api/impressions/1 → modifie une impression
     public function update(Request $request, string $id): JsonResponse
     {
-        $impression = Impression::findOrFail($id);
-
+        $i = Impression::findOrFail($id);
         $request->validate([
             'nombre'  => 'required|integer|min:1',
             'taille'  => 'nullable|string|max:50',
             'couleur' => 'nullable|string|max:50',
         ]);
-
-        $impression->update($request->only(['nombre', 'taille', 'couleur']));
-        return response()->json($impression, 200);
+        $i->update($request->only(['nombre','taille','couleur']));
+        return $this->success($i, 'Impression modifiée.');
     }
 
-    // DELETE /api/impressions/1 → supprime une impression
     public function destroy(string $id): JsonResponse
     {
-        $impression = Impression::findOrFail($id);
-        $impression->delete();
-        return response()->json(['message' => 'Impression supprimée avec succès.'], 200);
+        Impression::findOrFail($id)->delete();
+        return $this->success(null, 'Impression supprimée.');
     }
 }

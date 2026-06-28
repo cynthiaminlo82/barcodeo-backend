@@ -4,19 +4,19 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\Fournisseur;
-use Illuminate\Http\Request;
+use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class FournisseurController extends Controller
 {
-    // GET /api/fournisseurs → liste tous les fournisseurs
+    use ApiResponse;
+
     public function index(): JsonResponse
     {
-        $fournisseurs = Fournisseur::all();
-        return response()->json($fournisseurs, 200);
+        return $this->success(Fournisseur::all(), 'Liste des fournisseurs.');
     }
 
-    // POST /api/fournisseurs → crée un fournisseur
     public function store(Request $request): JsonResponse
     {
         $request->validate([
@@ -26,25 +26,20 @@ class FournisseurController extends Controller
             'email'     => 'nullable|email|max:150',
             'adresse'   => 'nullable|string|max:255',
         ]);
-
-        $fournisseur = Fournisseur::create($request->only([
-            'nom', 'contact', 'telephone', 'email', 'adresse'
-        ]));
-        return response()->json($fournisseur, 201);
+        $f = Fournisseur::create($request->only(['nom','contact','telephone','email','adresse']));
+        return $this->created($f, 'Fournisseur créé avec succès.');
     }
 
-    // GET /api/fournisseurs/1 → détail d'un fournisseur avec ses produits
     public function show(string $id): JsonResponse
     {
-        $fournisseur = Fournisseur::with('produits')->findOrFail($id);
-        return response()->json($fournisseur, 200);
+        $f = Fournisseur::with('produits:id,nom,reference,prix,quantite,fournisseur_id')
+                        ->findOrFail($id);
+        return $this->success($f);
     }
 
-    // PUT /api/fournisseurs/1 → modifie un fournisseur
     public function update(Request $request, string $id): JsonResponse
     {
-        $fournisseur = Fournisseur::findOrFail($id);
-
+        $f = Fournisseur::findOrFail($id);
         $request->validate([
             'nom'       => 'required|string|max:150',
             'contact'   => 'nullable|string|max:100',
@@ -52,18 +47,13 @@ class FournisseurController extends Controller
             'email'     => 'nullable|email|max:150',
             'adresse'   => 'nullable|string|max:255',
         ]);
-
-        $fournisseur->update($request->only([
-            'nom', 'contact', 'telephone', 'email', 'adresse'
-        ]));
-        return response()->json($fournisseur, 200);
+        $f->update($request->only(['nom','contact','telephone','email','adresse']));
+        return $this->success($f, 'Fournisseur modifié avec succès.');
     }
 
-    // DELETE /api/fournisseurs/1 → supprime un fournisseur
     public function destroy(string $id): JsonResponse
     {
-        $fournisseur = Fournisseur::findOrFail($id);
-        $fournisseur->delete();
-        return response()->json(['message' => 'Fournisseur supprimé avec succès.'], 200);
+        Fournisseur::findOrFail($id)->delete();
+        return $this->success(null, 'Fournisseur supprimé avec succès.');
     }
 }

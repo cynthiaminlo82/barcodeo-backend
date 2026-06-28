@@ -4,56 +4,55 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\Role;
-use Illuminate\Http\Request;
+use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class RoleController extends Controller
 {
-    // GET /api/roles → liste tous les rôles
+    use ApiResponse;
+
+    // GET /api/roles
     public function index(): JsonResponse
     {
-        $roles = Role::all();
-        return response()->json($roles, 200);
+        return $this->success(Role::all(), 'Liste des rôles.');
     }
 
-    // POST /api/roles → crée un rôle
+    // POST /api/roles
     public function store(Request $request): JsonResponse
     {
         $request->validate([
             'nom'         => 'required|string|max:50|unique:role,nom',
             'description' => 'nullable|string|max:255',
         ]);
-
         $role = Role::create($request->only(['nom', 'description']));
-        return response()->json($role, 201);
+        return $this->created($role, 'Rôle créé avec succès.');
     }
 
-    // GET /api/roles/1 → détail d'un rôle avec ses utilisateurs
+    // GET /api/roles/{id}
     public function show(string $id): JsonResponse
     {
-        $role = Role::with('utilisateurs')->findOrFail($id);
-        return response()->json($role, 200);
+        $role = Role::findOrFail($id);
+        return $this->success($role);
     }
 
-    // PUT /api/roles/1 → modifie un rôle
+    // PUT /api/roles/{id}
     public function update(Request $request, string $id): JsonResponse
     {
         $role = Role::findOrFail($id);
-
         $request->validate([
             'nom'         => 'required|string|max:50|unique:role,nom,' . $id,
             'description' => 'nullable|string|max:255',
         ]);
-
         $role->update($request->only(['nom', 'description']));
-        return response()->json($role, 200);
+        return $this->success($role, 'Rôle modifié avec succès.');
     }
 
-    // DELETE /api/roles/1 → supprime un rôle
+    // DELETE /api/roles/{id}
     public function destroy(string $id): JsonResponse
     {
         $role = Role::findOrFail($id);
         $role->delete();
-        return response()->json(['message' => 'Rôle supprimé avec succès.'], 200);
+        return $this->success(null, 'Rôle supprimé avec succès.');
     }
 }

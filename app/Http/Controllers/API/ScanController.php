@@ -6,43 +6,44 @@ use App\Http\Controllers\Controller;
 use App\Models\Scan;
 use App\Models\CodeBarre;
 use App\Models\Produit;
-use Illuminate\Http\Request;
+use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class ScanController extends Controller
 {
-    // GET /api/scans → liste tous les scans
+    use ApiResponse;
+
     public function index(): JsonResponse
     {
-        $scans = Scan::with(['produit', 'utilisateur'])->get();
-        return response()->json($scans, 200);
+        $scans = Scan::with([
+            'produit:id,nom,reference,prix,quantite',
+            'utilisateur:id,nom,login',
+        ])->latest()->get();
+        return $this->success($scans, 'Liste des scans.');
     }
 
-    // POST /api/scans → enregistre un scan et retourne les infos du produit
     public function store(Request $request): JsonResponse
     {
         $request->validate([
             'valeur'         => 'required|string',
-            // valeur = ce que le scanner a lu
             'source'         => 'required|in:USB,WEBCAM,SMARTPHONE',
             'utilisateur_id' => 'nullable|exists:utilisateur,id',
         ]);
 
-        // On cherche le code-barres correspondant à la valeur scannée
+        // Cherche le code-barres par sa valeur
         $codeBarre = CodeBarre::where('valeur', $request->valeur)->first();
 
-        // Si le code-barres n'existe pas en base → produit inconnu
         if (!$codeBarre) {
-            return response()->json([
-                'message' => 'Code-barres non reconnu : ' . $request->valeur,
-            ], 404);
+            return $this->error('Code-barres non reconnu : ' . $request->valeur, 404);
         }
 
-        // On récupère le produit lié à ce code-barres
-        $produit = Produit::with(['categorie', 'fournisseur'])
-                          ->findOrFail($codeBarre->produit_id);
+        $produit = Produit::with([
+            'categorie:id,nom',
+            'fournisseur:id,nom',
+        ])->findOrFail($codeBarre->produit_id);
 
-        // On enregistre le scan en base
+        // Enregistre le scan
         $scan = Scan::create([
             'source'         => $request->source,
             'date_scan'      => now(),
@@ -50,8 +51,7 @@ class ScanController extends Controller
             'utilisateur_id' => $request->utilisateur_id,
         ]);
 
-        // On retourne les infos complètes du produit (RF18 de votre rapport)
-        return response()->json([
+        return $this->created([
             'scan'    => $scan,
             'produit' => [
                 'id'          => $produit->id,
@@ -63,30 +63,29 @@ class ScanController extends Controller
                 'fournisseur' => $produit->fournisseur?->nom,
                 'en_rupture'  => $produit->estEnRupture(),
             ],
-        ], 201);
+        ], 'Produit trouvé.');
     }
 
-    // GET /api/scans/1 → détail d'un scan
     public function show(string $id): JsonResponse
     {
-        $scan = Scan::with(['produit', 'utilisateur'])->findOrFail($id);
-        return response()->json($scan, 200);
+        $s = Scan::with([
+            'produit:id,nom,reference,prix,quantite',
+            'utilisateur:id,nom,login',
+        ])->findOrFail($id);
+        return $this->success($s);
     }
 
-    // PUT /api/scans/1 → modification
     public function update(Request $request, string $id): JsonResponse
     {
-        $scan = Scan::findOrFail($id);
+        $s = Scan::findOrFail($id);
         $request->validate(['source' => 'required|in:USB,WEBCAM,SMARTPHONE']);
-        $scan->update($request->only(['source']));
-        return response()->json($scan, 200);
+        $s->update($request->only(['source']));
+        return $this->success($s, 'Scan modifié.');
     }
 
-    // DELETE /api/scans/1 → supprime un scan
     public function destroy(string $id): JsonResponse
     {
-        $scan = Scan::findOrFail($id);
-        $scan->delete();
-        return response()->json(['message' => 'Scan supprimé avec succès.'], 200);
+        Scan::findOrFail($id)->delete();
+        return $this->success(null, 'Scan supprimé.');
     }
 }

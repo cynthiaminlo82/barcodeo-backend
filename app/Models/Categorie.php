@@ -3,16 +3,10 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use App\Models\Produit;
 
 class Categorie extends Model
 {
-    protected $table = 'categorie'; // ← OBLIGATOIRE
-
+    protected $table    = 'categorie';
     protected $fillable = ['nom', 'description'];
-
-    public function produits()
-    {
-        return $this->hasMany(Produit::class, 'categorie_id');
-    }
+    // Aucune relation — on évite toute boucle
 }

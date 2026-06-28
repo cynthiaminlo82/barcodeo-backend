@@ -1,42 +1,61 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
-
+use App\Http\Controllers\API\AuthController;
 use App\Http\Controllers\API\CategorieController;
-use App\Http\Controllers\API\FournisseurController;
-use App\Http\Controllers\API\ProduitController;
 use App\Http\Controllers\API\CodeBarreController;
+use App\Http\Controllers\API\FournisseurController;
 use App\Http\Controllers\API\ImpressionController;
 use App\Http\Controllers\API\MouvementStockController;
+use App\Http\Controllers\API\ProduitController;
+use App\Http\Controllers\API\RoleController;
 use App\Http\Controllers\API\ScanController;
 use App\Http\Controllers\API\UtilisateurController;
-use App\Http\Controllers\API\RoleController;
 
-// ── Catégories ──────────────────────────────────────────────────
-Route::apiResource('categories', CategorieController::class);
+// ════════════════════════════════════════════════════════════════
+// ROUTES PUBLIQUES — accessibles sans token
+// ════════════════════════════════════════════════════════════════
+Route::prefix('auth')->group(function () {
+    Route::post('login', [AuthController::class, 'login']);
+});
 
-// ── Rôles ───────────────────────────────────────────────────────
-Route::apiResource('roles', RoleController::class);
+// ════════════════════════════════════════════════════════════════
+// ROUTES PROTÉGÉES — nécessitent un token Sanctum Bearer
+// ════════════════════════════════════════════════════════════════
+Route::middleware('auth:sanctum')->group(function () {
 
-// ── Fournisseurs ─────────────────────────────────────────────────
-Route::apiResource('fournisseurs', FournisseurController::class);
+    // ── Authentification ─────────────────────────────────────────
+    Route::prefix('auth')->group(function () {
+        Route::post('logout', [AuthController::class, 'logout']);
+        Route::get('me',      [AuthController::class, 'me']);
+    });
 
-// ── Utilisateurs ─────────────────────────────────────────────────
-Route::apiResource('utilisateurs', UtilisateurController::class);
+    // ── Rôles ────────────────────────────────────────────────────
+    Route::apiResource('roles', RoleController::class);
 
-// ── Produits ─────────────────────────────────────────────────────
-Route::apiResource('produits', ProduitController::class);
+    // ── Catégories ───────────────────────────────────────────────
+    Route::apiResource('categories', CategorieController::class);
 
-// ── Codes-barres ─────────────────────────────────────────────────
-// ⚠️ Route personnalisée AVANT apiResource
-Route::get('codes-barres/produit/{produitId}', [CodeBarreController::class, 'parProduit']);
-Route::apiResource('codes-barres', CodeBarreController::class);
+    // ── Fournisseurs ─────────────────────────────────────────────
+    Route::apiResource('fournisseurs', FournisseurController::class);
 
-// ── Impressions ───────────────────────────────────────────────────
-Route::apiResource('impressions', ImpressionController::class);
+    // ── Utilisateurs ─────────────────────────────────────────────
+    Route::apiResource('utilisateurs', UtilisateurController::class);
 
-// ── Mouvements de stock ───────────────────────────────────────────
-Route::apiResource('mouvements', MouvementStockController::class);
+    // ── Produits ─────────────────────────────────────────────────
+    Route::apiResource('produits', ProduitController::class);
 
-// ── Scans ─────────────────────────────────────────────────────────
-Route::apiResource('scans', ScanController::class);
+    // ── Codes-barres ─────────────────────────────────────────────
+    // ⚠️ Route personnalisée AVANT apiResource pour éviter conflit
+    Route::get('codes-barres/produit/{produitId}', [CodeBarreController::class, 'parProduit']);
+    Route::apiResource('codes-barres', CodeBarreController::class);
+
+    // ── Impressions ───────────────────────────────────────────────
+    Route::apiResource('impressions', ImpressionController::class);
+
+    // ── Mouvements de stock ───────────────────────────────────────
+    Route::apiResource('mouvements', MouvementStockController::class);
+
+    // ── Scans ────────────────────────────────────────────────────
+    Route::apiResource('scans', ScanController::class);
+});

@@ -5,19 +5,24 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Models\MouvementStock;
 use App\Models\Produit;
-use Illuminate\Http\Request;
+use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class MouvementStockController extends Controller
 {
-    // GET /api/mouvements → liste tous les mouvements
+    use ApiResponse;
+
     public function index(): JsonResponse
     {
-        $mouvements = MouvementStock::with(['produit', 'utilisateur'])->get();
-        return response()->json($mouvements, 200);
+        $mouvements = MouvementStock::with([
+            'produit:id,nom,reference,quantite',
+            'utilisateur:id,nom,login',
+        ])->latest()->get();
+
+        return $this->success($mouvements, 'Liste des mouvements de stock.');
     }
 
-    // POST /api/mouvements → enregistre un mouvement de stock
     public function store(Request $request): JsonResponse
     {
         $request->validate([
@@ -28,18 +33,17 @@ class MouvementStockController extends Controller
             'utilisateur_id' => 'nullable|exists:utilisateur,id',
         ]);
 
-        // On récupère le produit pour mettre à jour son stock
         $produit = Produit::findOrFail($request->produit_id);
 
-        // On vérifie qu'une sortie ne dépasse pas le stock disponible
+        // Vérification : stock suffisant pour une sortie
         if ($request->type === 'SORTIE' && $produit->quantite < $request->quantite) {
-            return response()->json([
-                'message' => 'Stock insuffisant. Stock disponible : ' . $produit->quantite,
-            ], 422);
-            // 422 = Unprocessable Entity (données incorrectes)
+            return $this->error(
+                'Stock insuffisant. Stock disponible : ' . $produit->quantite . ' unité(s).',
+                422
+            );
         }
 
-        // On crée le mouvement en base
+        // Enregistre le mouvement
         $mouvement = MouvementStock::create([
             'type'           => $request->type,
             'quantite'       => $request->quantite,
@@ -49,59 +53,52 @@ class MouvementStockController extends Controller
             'utilisateur_id' => $request->utilisateur_id,
         ]);
 
-        // On met à jour la quantité du produit selon le type de mouvement
-        if ($request->type === 'ENTREE') {
-            // Entrée = on ajoute au stock
-            $produit->increment('quantite', $request->quantite);
-        } elseif ($request->type === 'SORTIE') {
-            // Sortie = on retire du stock
-            $produit->decrement('quantite', $request->quantite);
-        } elseif ($request->type === 'INVENTAIRE') {
-            // Inventaire = on force la quantité à la valeur donnée
-            $produit->update(['quantite' => $request->quantite]);
-        }
+        // Met à jour le stock du produit selon le type
+        match($request->type) {
+            'ENTREE'     => $produit->increment('quantite', $request->quantite),
+            'SORTIE'     => $produit->decrement('quantite', $request->quantite),
+            'INVENTAIRE' => $produit->update(['quantite' => $request->quantite]),
+        };
 
-        // On vérifie si le stock est maintenant en dessous du seuil
-        $alerte = $produit->fresh()->estEnRupture();
-        // fresh() recharge le produit depuis la base avec la nouvelle quantité
+        // Recharge le produit pour vérifier le stock après mouvement
+        $produit->refresh();
+        $alerteStock = $produit->estEnRupture();
 
-        $mouvement->load(['produit', 'utilisateur']);
-
-        return response()->json([
-            'mouvement'    => $mouvement,
-            'alerte_stock' => $alerte,
-            // Si alerte = true, l'interface affichera un avertissement
-            'message'      => $alerte
-                ? '⚠️ Attention : stock en dessous du seuil d\'alerte !'
-                : 'Mouvement enregistré avec succès.',
-        ], 201);
-    }
-
-    // GET /api/mouvements/1 → détail d'un mouvement
-    public function show(string $id): JsonResponse
-    {
-        $mouvement = MouvementStock::with(['produit', 'utilisateur'])->findOrFail($id);
-        return response()->json($mouvement, 200);
-    }
-
-    // PUT /api/mouvements/1 → modification (rare mais possible)
-    public function update(Request $request, string $id): JsonResponse
-    {
-        $mouvement = MouvementStock::findOrFail($id);
-
-        $request->validate([
-            'motif' => 'nullable|string|max:255',
+        $mouvement->load([
+            'produit:id,nom,reference,quantite',
+            'utilisateur:id,nom,login',
         ]);
 
-        $mouvement->update($request->only(['motif']));
-        return response()->json($mouvement, 200);
+        return $this->created([
+            'mouvement'    => $mouvement,
+            'alerte_stock' => $alerteStock,
+            'message'      => $alerteStock
+                ? '⚠️ Attention : stock sous le seuil d\'alerte !'
+                : 'Mouvement enregistré avec succès.',
+            'stock_actuel' => $produit->quantite,
+        ], 'Mouvement enregistré.');
     }
 
-    // DELETE /api/mouvements/1 → supprime un mouvement
+    public function show(string $id): JsonResponse
+    {
+        $m = MouvementStock::with([
+            'produit:id,nom,reference,quantite',
+            'utilisateur:id,nom,login',
+        ])->findOrFail($id);
+        return $this->success($m);
+    }
+
+    public function update(Request $request, string $id): JsonResponse
+    {
+        $m = MouvementStock::findOrFail($id);
+        $request->validate(['motif' => 'nullable|string|max:255']);
+        $m->update($request->only(['motif']));
+        return $this->success($m, 'Mouvement modifié.');
+    }
+
     public function destroy(string $id): JsonResponse
     {
-        $mouvement = MouvementStock::findOrFail($id);
-        $mouvement->delete();
-        return response()->json(['message' => 'Mouvement supprimé avec succès.'], 200);
+        MouvementStock::findOrFail($id)->delete();
+        return $this->success(null, 'Mouvement supprimé.');
     }
 }

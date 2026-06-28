@@ -4,57 +4,64 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\Categorie;
-use Illuminate\Http\Request;
+use App\Traits\ApiResponse;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class CategorieController extends Controller
 {
-    // GET /api/categories → liste toutes les catégories
+    use ApiResponse;
+
     public function index(): JsonResponse
     {
-        $categories = Categorie::all();
-        return response()->json($categories, 200);
+        // Pas de with() — juste les colonnes de la table
+        return $this->success(
+            Categorie::select('id','nom','description','created_at')->get(),
+            'Liste des catégories.'
+        );
     }
 
-    // POST /api/categories → crée une catégorie
     public function store(Request $request): JsonResponse
     {
         $request->validate([
             'nom'         => 'required|string|max:100',
             'description' => 'nullable|string|max:255',
         ]);
-
-        $categorie = Categorie::create($request->only(['nom', 'description']));
-        return response()->json($categorie, 201);
+        $c = Categorie::create($request->only(['nom','description']));
+        return $this->created($c, 'Catégorie créée avec succès.');
     }
 
-    // GET /api/categories/1 → détail d'une catégorie
     public function show(string $id): JsonResponse
-    {
-        // with('produits') charge aussi les produits de cette catégorie
-        $categorie = Categorie::with('produits')->findOrFail($id);
-        return response()->json($categorie, 200);
-    }
-
-    // PUT /api/categories/1 → modifie une catégorie
-    public function update(Request $request, string $id): JsonResponse
     {
         $categorie = Categorie::findOrFail($id);
 
+        // On charge les produits via une requête directe — pas de relation
+        $produits = \App\Models\Produit::select('id','nom','reference','prix','quantite')
+                                       ->where('categorie_id', $id)
+                                       ->get();
+
+        return $this->success([
+            'id'          => $categorie->id,
+            'nom'         => $categorie->nom,
+            'description' => $categorie->description,
+            'produits'    => $produits,
+        ]);
+    }
+
+    public function update(Request $request, string $id): JsonResponse
+    {
+        $c = Categorie::findOrFail($id);
         $request->validate([
             'nom'         => 'required|string|max:100',
             'description' => 'nullable|string|max:255',
         ]);
-
-        $categorie->update($request->only(['nom', 'description']));
-        return response()->json($categorie, 200);
+        $c->update($request->only(['nom','description']));
+        return $this->success($c, 'Catégorie modifiée avec succès.');
     }
 
-    // DELETE /api/categories/1 → supprime une catégorie
     public function destroy(string $id): JsonResponse
     {
-        $categorie = Categorie::findOrFail($id);
-        $categorie->delete();
-        return response()->json(['message' => 'Catégorie supprimée avec succès.'], 200);
+        Categorie::findOrFail($id)->delete();
+        return $this->success(null, 'Catégorie supprimée avec succès.');
     }
 }
